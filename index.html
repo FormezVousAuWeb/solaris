@@ -220,7 +220,7 @@ footer b{color:var(--encre);font-weight:700}
   <main id="view" aria-live="polite"></main>
 
   <footer>
-    <b>Version V2.5</b> — rapprochement : solde confirmé par compte, opérations à confirmer, journal. Tout se passe dans ton navigateur,
+    <b>Version V2.7</b> — rapprochement : solde confirmé par compte, opérations à confirmer, journal. Tout se passe dans ton navigateur,
     aucune donnée ne quitte ton appareil. Sauvegarde : exporte et importe tes données en JSON depuis les réglages.
   </footer>
 </div>
@@ -279,6 +279,7 @@ let S = load() || demoState();
 S.dep=S.dep||[]; if(S.compterDecouvert===undefined) S.compterDecouvert=false;
 S.journal=S.journal||[];
 S.urssaf=S.urssaf||{taux:21.2,ventes:false};
+for(const v of S.ventes) if(v.conf===undefined) v.conf=100;
 for(const k of ['pro','perso']) if(S.comptes[k].confirme===undefined){ S.comptes[k].confirme=S.comptes[k].solde||0; S.comptes[k].dateConf=iso(TODAY0); }
 
 /* ============ moteur de projection ============ */
@@ -325,6 +326,10 @@ function flows(days){
       add(diffDays(base),{label:e.label,montant:e.montant,sens:'in',conf:e.conf,type:'Rentrée',compte:e.compte},'E'+e.id+':'+e.date);
       if(e.rec!=='caf') cotisPush(add,base,e.montant,e.compte,'U'+e.id+':'+e.date,'Cotisations URSSAF — '+e.label);
     }
+  }
+  for(const v of S.ventes){
+    const n=diffDays(pISO(v.date));
+    if(n>=1) add(n,{label:'Vente '+(v.plateforme||'').toLowerCase(),montant:v.montant,sens:'in',conf:(v.conf===undefined?100:v.conf),type:'Vente',compte:'perso'},'V'+v.id+':'+v.date);
   }
   const mv=moyVentes();
   if(S.inclureVentes && mv>0){
@@ -429,12 +434,14 @@ function niveau(env){
   if(env>=600) return {k:'degage',name:'Dégagé',icon:'sun',col:'#8FE6C0'};
   if(env>=300) return {k:'variable',name:'Variable',icon:'cloud',col:'#EFAB2B'};
   if(env>=80)  return {k:'couvert',name:'Couvert',icon:'rain',col:'#F0975C'};
+  if(env>0)    return {k:'mince',name:'Orageux',icon:'storm',col:'#F58A8A'};
   return {k:'orageux',name:"Orageux",icon:'storm',col:'#F58A8A'};
 }
 const MSG={
   degage:"Ton cash du jour couvre toutes tes échéances des 30 prochains jours, ta réserve, et ce budget. Tu peux dépenser ce disponible sans rien casser.",
   variable:"Ça tient, sans vraie marge : chaque dépense réduira ce disponible. Garde les grosses échéances en vue avant d\u2019acheter.",
   couvert:"Marge mince : ce que tu dépenses aujourd\u2019hui, tes prélèvements à venir ne le pardonneront pas. Reporte l\u2019achetable et relance tes factures.",
+  mince:"Enveloppe minimale : à peine de quoi respirer. Ce que tu dépenses aujourd\u2019hui, tes prélèvements à venir ne le pardonneront pas — reporte l\u2019achetable et relance tes factures.",
   orageux:"Aucun disponible : ton cash du jour est déjà promis aux prélèvements à venir — ou les dépassera. Décale une échéance ou attends la prochaine rentrée."
 };
 const totalFixes=()=>S.fixes.reduce((a,f)=>a+f.montant,0);
@@ -850,7 +857,7 @@ function vRegl(){
 
   <section class="block">
     <h2 class="display">Ventes perso (Vinted &amp; cie)</h2>
-    <p class="hint">Saisis chaque vente au moment où tu encaisses — ou rattrape une vente d'il y a quelques jours avec le champ date : elle apparaît dans la file <b>« À confirmer »</b> de la météo et <b>crédite le solde du compte perso</b> quand tu la confirmes (si sa date est postérieure à ton relevé — sinon elle est déjà comptée dedans). L'app en tire aussi une <b>moyenne lissée</b>, créditée le 15 de chaque mois dans la projection, sans double compter.</p>
+    <p class="hint">Saisis chaque vente au moment où tu encaisses — ou rattrape une vente d'il y a quelques jours avec le champ date : elle apparaît dans la file <b>« À confirmer »</b> de la météo et <b>crédite le solde du compte perso</b> quand tu la confirmes (si sa date est postérieure à ton relevé — sinon elle est déjà comptée dedans). Le curseur <b>Sûr</b> pondère la vente dans le disponible (100 % = virement certain comme une facture échue, 50 % = moins sûr) — défaut 100 % pour Vinted, Le Bon Coin, eBay, Amazon, PayPal et 50 % pour les livres (Momox, Gibert, Recyclivres, Hamelyn). L'app en tire aussi une <b>moyenne lissée</b> sur 3 mois : si tu saisis tes ventes une à une, décoche-la pour ne pas compter deux fois.</p>
     <div class="rows"><div class="frow">
       <span class="badge lv">Moyenne 3 mois : ${fmtE(Math.round(mv))}/mois</span>
       <label class="chk"><input type="checkbox" data-f="inclureVentes" ${S.inclureVentes?'checked':''}> Inclure cette moyenne dans la météo (confiance 60 %)</label>
@@ -858,17 +865,19 @@ function vRegl(){
     <div class="rows form-rows" style="margin-top:10px">
       ${S.ventes.slice().reverse().map(it=>`<div class="frow">
         <div class="fi"><span>Plateforme</span><select data-f="ventes.${it.id}.plateforme" class="wide" aria-label="Plateforme">
-          ${['Vinted','Le Bon Coin','Momox','Gibert','Recyclivres','Hamelyn','eBay','Amazon','Autre'].map(p=>`<option ${it.plateforme===p?'selected':''}>${p}</option>`).join('')}
+          ${['Vinted','Le Bon Coin','Momox','Gibert','Recyclivres','Hamelyn','eBay','Amazon','PayPal','Autre'].map(p=>`<option ${it.plateforme===p?'selected':''}>${p}</option>`).join('')}
         </select></div>
-        <input type="number" step="1" data-f="ventes.${it.id}.montant" value="${it.montant}" aria-label="Montant">
+        <input type="number" step="0.01" data-f="ventes.${it.id}.montant" value="${it.montant}" aria-label="Montant">
         <div class="fi"><span>Date</span><input type="date" data-f="ventes.${it.id}.date" value="${it.date}"></div>
+        <div class="fi confcell"><span>Sûr</span><input type="range" min="0" max="100" step="5" data-f="ventes.${it.id}.conf" value="${it.conf===undefined?100:it.conf}" aria-label="Confiance"><output>${it.conf===undefined?100:it.conf} %</output></div>
         <button class="del" data-del="ventes.${it.id}" aria-label="Supprimer">${icon('trash')}</button></div>`).join('')}
       <div class="frow" style="margin-top:8px">
         <select id="vpl" class="wide" aria-label="Plateforme">
-          ${['Vinted','Le Bon Coin','Momox','Gibert','Recyclivres','Hamelyn','eBay','Amazon','Autre'].map(p=>`<option>${p}</option>`).join('')}
+          ${['Vinted','Le Bon Coin','Momox','Gibert','Recyclivres','Hamelyn','eBay','Amazon','PayPal','Autre'].map(p=>`<option>${p}</option>`).join('')}
         </select>
         <input type="number" step="0.01" id="vm" placeholder="0,00" aria-label="Montant de la vente" style="width:110px">
         <input type="date" id="vd" value="${iso(TODAY0)}" max="${iso(TODAY0)}" aria-label="Date de la vente" style="width:150px">
+        <div class="fi confcell"><span>Sûr</span><input type="range" min="0" max="100" step="5" id="vconf" value="100" aria-label="Confiance de la vente"><output>100 %</output></div>
         <button class="mini okc" data-vadd style="flex:none">Enregistrer</button>
       </div>
     </div>
@@ -934,13 +943,19 @@ function wire(){
     save(); render();
   }));
   view.querySelectorAll('[data-vadd]').forEach(b=>b.addEventListener('click',()=>{
-    const pl=document.getElementById('vpl'), m=document.getElementById('vm'), dd=document.getElementById('vd');
+    const pl=document.getElementById('vpl'), m=document.getElementById('vm'), dd=document.getElementById('vd'), vc=document.getElementById('vconf');
     const montant=parseFloat((m.value||'').replace(',','.'))||0;
     if(!(m.value||'').trim()||montant<=0) return;
     const dj=(dd&&dd.value&&dd.value<=iso(TODAY0))?dd.value:iso(TODAY0);
-    S.ventes.push({id:uid(),plateforme:pl.value,montant,date:dj});
+    S.ventes.push({id:uid(),plateforme:pl.value,montant,date:dj,conf:vc?+vc.value:100});
     save(); render();
   }));
+  const vpl=document.getElementById('vpl'), vconf=document.getElementById('vconf');
+  if(vpl&&vconf){
+    const DEF={'Vinted':100,'Le Bon Coin':100,'eBay':100,'Amazon':100,'PayPal':100,'Autre':100,'Momox':50,'Gibert':50,'Recyclivres':50,'Hamelyn':50};
+    vpl.addEventListener('change',()=>{ vconf.value=DEF[vpl.value]||100; vconf.parentElement.querySelector('output').textContent=vconf.value+' %'; });
+    vconf.addEventListener('input',()=>{ vconf.parentElement.querySelector('output').textContent=vconf.value+' %'; });
+  }
   view.querySelectorAll('[data-sign]').forEach(b=>b.addEventListener('click',()=>{
     const parts=b.dataset.sign.split('.');
     S.comptes[parts[1]].confirme=-S.comptes[parts[1]].confirme; save(); render();
@@ -966,6 +981,7 @@ function wire(){
           S=o; S.dep=S.dep||[]; S.ventes=S.ventes||[]; S.journal=S.journal||[]; S.virements=S.virements||[];
           if(S.compterDecouvert===undefined) S.compterDecouvert=false;
           S.urssaf=S.urssaf||{taux:21.2,ventes:false};
+          for(const v of S.ventes) if(v.conf===undefined) v.conf=100;
           for(const k of ['pro','perso']) if(S.comptes[k].confirme===undefined){ S.comptes[k].confirme=S.comptes[k].solde||0; S.comptes[k].dateConf=iso(TODAY0); }
           save(); setTab('meteo'); alert('Sauvegarde importée : tes données remplacent celles de l\u2019app.');
         } else alert('Ce fichier n\u2019est pas une sauvegarde Solaris valide.');
