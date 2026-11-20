@@ -225,7 +225,7 @@ footer b{color:var(--encre);font-weight:700}
   <main id="view" aria-live="polite"></main>
 
   <footer>
-    <b>Version V3.6</b> — rapprochement : solde confirmé par compte, opérations à confirmer, journal. Tout se passe dans ton navigateur,
+    <b>Version V3.7</b> — rapprochement : solde confirmé par compte, opérations à confirmer, journal. Tout se passe dans ton navigateur,
     aucune donnée ne quitte ton appareil. Sauvegarde : exporte et importe tes données en JSON depuis les réglages.
   </footer>
 </div>
@@ -269,6 +269,12 @@ const icon=(k,cls='ic')=>`<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="t
 function demoState(){
   return {
     mode:'pondere', reserve:0, seuilPerso:100, inclureVentes:true,
+    epargne:[
+      {id:uid(),label:'LEP',montant:0},
+      {id:uid(),label:'Livret A',montant:0},
+      {id:uid(),label:'Assurance vie',montant:0},
+      {id:uid(),label:'Épargne retraite',montant:0},
+    ],
     decouvert:{pro:0, perso:0},
     comptes:{
       pro:{nom:'Pro',confirme:0,dateConf:iso(TODAY0)},
@@ -281,11 +287,18 @@ const KEY='solaris-v1-2';
 function load(){ try{const s=localStorage.getItem(KEY); if(s){const o=JSON.parse(s); if(o&&o.comptes&&o.enc) return o;}}catch(e){} return null; }
 function save(){ try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){} }
 let S = load() || demoState();
+if(!Array.isArray(S.epargne)) S.epargne=[{id:uid(),label:'Épargne',montant:S.reserve||0}];
+S.reserve=S.epargne.reduce((a,x)=>a+(+x.montant||0),0);
 S.dep=S.dep||[]; if(S.compterDecouvert===undefined) S.compterDecouvert=false;
 S.journal=S.journal||[];
 S.urssaf=S.urssaf||{taux:21.2,ventes:false};
 for(const v of S.ventes) if(v.conf===undefined) v.conf=100;
 for(const e of S.enc) if(e.rec==='caf') e.compte='perso';
+const __jk=new Set(S.journal.map(j=>j.key));
+for(const it of S.enc) if(__jk.has('E'+it.id+':'+it.date)) it.archive=true;
+for(const it of S.ponct) if(__jk.has('P'+it.id+':'+it.date)) it.archive=true;
+for(const v of S.ventes) if(__jk.has('V'+v.id+':'+v.date)) v.archive=true;
+for(const d of S.dep) if(!d.cat) d.cat='Autre';
 for(const k of ['pro','perso']) if(S.comptes[k].confirme===undefined){ S.comptes[k].confirme=S.comptes[k].solde||0; S.comptes[k].dateConf=iso(TODAY0); }
 
 /* ============ moteur de projection ============ */
@@ -408,7 +421,7 @@ function meteoCalc(mode){
     if(it.sens==='in'){ encBrut+=it.montant; enc+=partEncais(it,mode); encListe.push({l:it.label,m:it.montant,c:it.conf,n:+n}); }
     else { ech+=it.montant; if(!bigOut||it.montant>bigOut.montant) bigOut={...it,n:+n}; }
   }
-  const couv=soldeDepart('all')+enc-ech-S.reserve;
+  const couv=soldeDepart('all')+enc-ech;
   return {enc,encBrut,ech,bigOut,couv,env:Math.max(0,couv/30),encListe:encListe.sort((a,b)=>a.n-b.n)};
 }
 function pointBas(mode,sel,days=30){
@@ -427,10 +440,11 @@ function calcVirement(){
   }
   return {montant:besoin,n:nb,date:addDays(TODAY0,nb),faisable:false,proApres:Q[nb].solde-besoin};
 }
+const plancherDispo=()=>S.compterDecouvert?-(S.decouvert.perso||0):0; // plancher des comptes COURANTS — la réserve vit hors d’eux, jamais dans le disponible
 function enveloppeReelle(){
   const path=projeter(30,S.mode,'all',true);
   const min=Math.min(...path.map(p=>p.solde));
-  const plancher=S.reserve-(S.compterDecouvert?(S.decouvert.perso||0):0);
+  const plancher=plancherDispo();
   return {env:Math.max(0,min-plancher),min,plancher};
 }
 function niveau(env){
@@ -441,7 +455,7 @@ function niveau(env){
   return {k:'orageux',name:"Orageux",icon:'storm',col:'#F58A8A'};
 }
 const MSG={
-  degage:"Ton cash du jour couvre toutes tes échéances des 30 prochains jours, ta réserve, et ce budget. Tu peux dépenser ce disponible sans rien casser.",
+  degage:"Ton cash du jour couvre toutes tes échéances des 30 prochains jours sans entamer ta réserve, et ce budget. Tu peux dépenser ce disponible sans rien casser.",
   variable:"Ça tient, sans vraie marge : chaque dépense réduira ce disponible. Garde les grosses échéances en vue avant d\u2019acheter.",
   couvert:"Marge mince : ce que tu dépenses aujourd\u2019hui, tes prélèvements à venir ne le pardonneront pas. Reporte l\u2019achetable et relance tes factures.",
   mince:"Enveloppe minimale : à peine de quoi respirer. Ce que tu dépenses aujourd\u2019hui, tes prélèvements à venir ne le pardonneront pas — reporte l\u2019achetable et relance tes factures.",
@@ -452,7 +466,7 @@ const objectifReserve=()=>3*totalFixes();
 const nomCompte=c=> c==='all' ? 'Tous comptes' : S.comptes[c].nom;
 
 /* ============ rendu ============ */
-let view, tab='meteo', calSel='all', archMois='tous', chargeTab='fixes', encTab='pro', declAn='', declMois='';
+let view, tab='meteo', calSel='all', archMois='tous', chargeTab='fixes', encTab='pro', declAn='', declMois='', depMois='';
 function setTab(t){ tab=t; try{history.replaceState(null,'','#'+t)}catch(e){}
   document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t?'true':'false'));
   render();
@@ -477,7 +491,7 @@ function vMeteo(){
   const serieAll=projeter(30,'prudent','all',true);
   const strip=Array.from({length:30},(_,i)=>{
     const p=serieAll[i+1], d=addDays(TODAY0,i+1);
-    const c=p.solde<S.reserve?'var(--corail)':(p.solde<S.reserve*1.8?'#E8960C':'var(--menthe)');
+    const c=p.solde<plancherDispo()?'var(--corail)':(p.solde<S.seuilPerso?'#E8960C':'var(--menthe)');
     return `<i style="background:${c}" title="${fmtD(d)} · ${fmtE(p.solde)} prévus"></i>`;
   }).join('');
   const sure=(S.mode==='prudent');
@@ -493,7 +507,7 @@ function vMeteo(){
       ? ["vir",`<b>Virement conseillé : ${fmtE(vir.montant)} du pro vers le perso le ${fmtD(vir.date)}.</b> Sans lui, ton compte perso passe sous ton seuil de ${fmtE(S.seuilPerso)} (point bas : ${fmtE(pbPerso.solde)}). Le pro le supporte sans souci (il resterait à ${fmtE(vir.proApres)} après).<br><button class="mini" data-prog='${JSON.stringify({montant:vir.montant,date:iso(vir.date)})}'>${icon('swap')} Programmer ce virement</button>`]
       : ["alert",`<b>Aucun virement ne suffit :</b> ton compte perso passera sous ${fmtE(S.seuilPerso)} le ${fmtD(vir.date)} (point bas ${fmtE(pbPerso.solde)}) et le pro ne peut pas couvrir sans se mettre en danger (${fmtE(vir.proApres)} après retrait). Il faut agir sur le fond : décaler une échéance ou accélérer une rentrée.`]);
   }
-  if(pbAll.solde<S.reserve) tips.push(["alert",`<b>Alerte point bas global :</b> en scénario prudent, ta trésorerie totale descend à <b>${fmtE(pbAll.solde)} le ${fmtD(pbAll.date)}</b>, sous ta réserve de ${fmtE(S.reserve)}. Anticipe dès maintenant : relance une facture ou décale une échéance.`]);
+  if(pbAll.solde<plancherDispo()) tips.push(["alert",`<b>Alerte point bas global :</b> en scénario prudent, ta trésorerie descend à <b>${fmtE(pbAll.solde)} le ${fmtD(pbAll.date)}</b>, sous ton plancher de sécurité (${fmtE(plancherDispo())}). Ta réserve reste intouchable — relance une facture ou décale une échéance plutôt que d’y puiser.`]);
   else if(!vir && pbPro.solde>=0) tips.push(["bulb",`<b>Rien d'urgent.</b> Les deux comptes restent à couvert sur 30 jours (perso ≥ ${fmtE(S.seuilPerso)}, pro ≥ ${fmtE(pbPro.solde)}). Profite-en : bascule d'abord tes provisions (cotisations) avant de consommer ton enveloppe.`]);
   if(pbPro.solde<0 && !(vir&&!vir.faisable)) tips.push(["alert",`<b>Compte pro à découvert projeté :</b> point bas ${fmtE(pbPro.solde)} le ${fmtD(pbPro.date)}. Aucun découvert autorisé sur ce compte : accélère une rentrée pro ou décale une échéance pro — un virement du perso ne ferait que déplacer le problème.`]);
   if(pbPerso.solde<-(S.decouvert.perso||0)) tips.push(["alert",`<b>Risque de rejet de prélèvements :</b> le compte perso descend à <b>${fmtE(pbPerso.solde)} le ${fmtD(pbPerso.date)}</b>, au-delà de ton découvert autorisé de ${fmtE(S.decouvert.perso)}. Négocie un décalage (prêt immo, mutuelle) ou fais-toi virer avant cette date.`]);
@@ -551,7 +565,7 @@ function vMeteo(){
         <div class="rrow"><span class="lbl"><b>+ Rentrées 30 j</b> ${sure?'· certaines uniquement':'· pondérées par confiance'}<span class="sub">${fmtE(M.encBrut)} bruts · ${M.encListe.length?M.encListe.slice(0,4).map(x=>`${esc(x.l)} ${fmtE(x.m)}${x.c<100?' ('+x.c+' %)':''} le ${fmtD(addDays(TODAY0,x.n))}`).join(' · ')+(M.encListe.length>4?' · …':''):'aucune rentrée saisie — ajoute tes factures dans Comptes & flux'}</span></span><span class="val">+${fmtE(M.enc)}</span></div>
         <div class="rrow"><span class="lbl"><b>${MINUS}&nbsp;Échéances 30 j</b><span class="sub">${M.bigOut?`dont ${esc(M.bigOut.label.toLowerCase())} ${fmtE(M.bigOut.montant)} le ${fmtD(addDays(TODAY0,M.bigOut.n))}`:''}</span></span><span class="val">${MINUS}${fmtE(M.ech)}</span></div>
         <div class="rrow"><span class="lbl"><b>= Point bas prévu (30 j, virements inclus)</b><span class="sub">après toutes les opérations de la période</span></span><span class="val">${fmtE(d30.solde)}<span class="sub" style="color:rgba(247,243,251,.55)">le ${fmtD(d30.date)}</span></span></div>
-        <div class="rrow"><span class="lbl"><b>${MINUS}&nbsp;Plancher à garder</b><span class="sub">réserve ${S.compterDecouvert?' + découvert autorisé du perso compté dans le disponible':'intacte — découvert non compté'}</span></span><span class="val">${MINUS}${fmtE(Math.max(0,E.plancher))}</span></div>
+        <div class="rrow"><span class="lbl"><b>${MINUS}&nbsp;Plancher à garder</b><span class="sub">${S.compterDecouvert?'découvert autorisé ('+fmtE(S.decouvert.perso)+') inclus — la réserve n’y entre jamais':'solde jamais négatif — la réserve vit hors des comptes courants, jamais dans le disponible'}</span></span><span class="val">${MINUS}${fmtE(Math.max(0,E.plancher))}</span></div>
         <div class="rrow result"><span class="lbl"><b>→ Disponible à dépenser aujourd'hui</b></span><span class="val">${fmtE(Math.round(E.env))}</span></div>
       </div>
     </div>
@@ -583,11 +597,12 @@ function vMeteo(){
       <p class="v">${fmtE(M.ech)}</p>
       <p class="s">${M.bigOut?`dont ${esc(M.bigOut.label)} ${fmtE(M.bigOut.montant)} le ${fmtD(addDays(TODAY0,M.bigOut.n))}`:''}</p>
     </div>
-    <div class="card stat">
+    <div class="card stat" data-resdet role="button" tabindex="0" title="Voir le détail par source">
       <h3>${icon('shield')} Réserve de sécurité</h3>
       <p class="v">${fmtE(S.reserve)}</p>
-      <p class="s">Objectif : 3 mois de charges fixes (${fmtE(obj)})</p>
+      <p class="s">Objectif : 3 mois de charges fixes (${fmtE(obj)}) — clique pour le détail par source</p>
       <div class="bar"><i style="width:${Math.min(100,Math.round(100*S.reserve/obj))}%"></i></div>
+      <div id="resDet" hidden style="margin-top:8px;text-align:left">${S.epargne.map(x=>`<div class="rrow"><span class="lbl">${esc(x.label)}</span><span class="val" style="font-size:14px">${fmtE(x.montant)}</span></div>`).join('')}</div>
     </div>
   </div>
 
@@ -775,6 +790,31 @@ function vRegl(){
     const lbs=YM.map(m=>new Date(+m.slice(0,4),+m.slice(5,7)-1,1).toLocaleDateString('fr-FR',{month:'long'}));
     return `<div class="frow" style="flex-wrap:wrap;gap:10px;align-items:center;margin-top:6px"><span class="badge lv">Révision du ${fmtD(r)} — mois à déclarer : ${lbs.join(', ')}</span><b>CA pro de ces 3 mois : ${fmtE(t)}</b></div>`;
   };
+  const depHtml=()=>{
+    const Y=TODAY0.getFullYear(), M=TODAY0.getMonth();
+    const YM=[]; for(let k=5;k>=0;k--){const d=new Date(Y,M-k,1);YM.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'));}
+    if(!depMois||!YM.includes(depMois)) depMois=YM[YM.length-1];
+    const CATS=['Alimentation','Restaurant','Transport','Loisirs','Santé','Maison','Abonnements','Shopping','Autre'];
+    const list=S.dep.filter(d=>d.date.slice(0,7)===depMois).sort((a,b)=>b.date.localeCompare(a.date));
+    const tot=list.reduce((a,d)=>a+d.montant,0);
+    const totCat=CATS.map(c=>({c,t:list.filter(d=>(d.cat||'Autre')===c).reduce((a,d)=>a+d.montant,0)})).filter(x=>x.t>0).sort((a,b)=>b.t-a.t);
+    const lb=m=>new Date(+m.slice(0,4),+m.slice(5,7)-1,1).toLocaleDateString('fr-FR',{month:'long',year:'numeric'});
+    return `<div class="rows" style="margin-bottom:8px"><div class="frow" style="flex-wrap:wrap;gap:10px;align-items:center">
+      <div class="fi" style="margin:0"><span>Mois</span><select id="depMoisSel" class="wide" style="min-width:180px;flex:none" aria-label="Mois des dépenses">${YM.map(m=>`<option value="${m}" ${depMois===m?'selected':''}>${lb(m)}</option>`).join('')}</select></div>
+      <b>Total du mois : ${fmtE(tot)}</b>
+    </div>
+    ${totCat.length?`<div class="frow" style="flex-wrap:wrap;gap:6px;align-items:center">${totCat.map(x=>`<span class="badge lv">${x.c} : ${fmtE(x.t)}</span>`).join('')}</div><p class="hint" style="margin-top:4px">Ce qui pèse le plus s\u2019affiche en premier : c\u2019est là que se cachent tes économies.</p>`:''}
+    </div>
+    <div class="rows form-rows">
+      ${list.length?'':'<div class="frow"><span style="color:var(--second);font-size:14px">Aucune dépense ce mois-ci.</span></div>'}
+      ${list.map(d=>`<div class="frow">
+        <input type="text" value="${esc(d.label)}" disabled style="flex:2;opacity:.75">
+        <input type="number" value="${d.montant}" disabled style="opacity:.75">
+        <span class="badge ${d.compte==='pro'?'az':'lv'}">${d.cat||'Autre'}</span>
+        <span class="badge gr">${fmtD(pISO(d.date))}</span>
+        <button class="del" data-depdel="${d.id}" aria-label="Annuler cette dépense (recrediter le compte)">${icon('trash')}</button></div>`).join('')}
+    </div>`;
+  };
   return `
   <details class="block acc">
     <summary><h2 class="display">Charges</h2><span class="acc-sub">${S.fixes.length} fixe${S.fixes.length!==1?'s':''} · ${S.ponct.filter(x=>!x.archive).length} ponctuelle${S.ponct.filter(x=>!x.archive).length!==1?'s':''} — ${fmtE(totalFixes())}/mois de fixes</span></summary>
@@ -808,23 +848,16 @@ function vRegl(){
 
   <details class="block acc" id="depsec">
     <summary><h2 class="display">Dépenses variables</h2><span class="acc-sub">${S.dep.length} saisie${S.dep.length>1?'s':''}</span></summary>
-    <p class="hint">Saisis chaque dépense du quotidien au moment où tu la paies — ou rattrape une dépense d'hier (ou d'avant) avec le champ date : le solde à l'instant T diminue et l'enveloppe du jour se recalcule aussitôt. C'est le lien entre « ce que je peux dépenser » et « ce que je viens de dépenser ».</p>
+    <p class="hint">Saisis chaque dépense avec sa <b>catégorie</b> : la vue mensuelle te montre ce qui pèse le plus, mois par mois — c'est là que se repèrent les économies. Le solde diminue à la saisie ; les mois passés restent consultables via le sélecteur.</p>
     <div class="rows"><div class="frow">
       <input type="text" id="depL" placeholder="Courses, essence, café…" aria-label="Quoi ?" style="flex:2;min-width:180px">
       <input type="number" step="0.01" id="depM" placeholder="0,00" aria-label="Combien ?" style="width:110px">
       <input type="date" id="depD" value="${iso(TODAY0)}" max="${iso(TODAY0)}" aria-label="Date de la dépense" style="width:150px">
+      <select id="depCat" class="wide" aria-label="Catégorie"><option>Alimentation</option><option>Restaurant</option><option>Transport</option><option>Loisirs</option><option>Santé</option><option>Maison</option><option>Abonnements</option><option>Shopping</option><option selected>Autre</option></select>
       <select id="depC" class="wide" aria-label="Sur quel compte ?"><option value="perso">Perso</option><option value="pro">Pro</option></select>
       <button class="mini okc" data-depadd style="flex:none">Enregistrer</button>
     </div></div>
-    <div class="rows form-rows" style="margin-top:10px">
-      ${S.dep.length?'':'<div class="frow"><span style="color:var(--second);font-size:14px">Aucune dépense saisie pour l\u2019instant.</span></div>'}
-      ${S.dep.slice().reverse().slice(0,8).map(d=>`<div class="frow">
-        <input type="text" value="${esc(d.label)}" disabled style="flex:2;opacity:.75">
-        <input type="number" value="${d.montant}" disabled style="opacity:.75">
-        <span class="badge gr">${fmtD(pISO(d.date))}</span>
-        <span class="badge ${d.compte==='pro'?'az':'lv'}">${d.compte==='pro'?'Pro':'Perso'}</span>
-        <button class="del" data-depdel="${d.id}" aria-label="Annuler cette dépense (recrediter le compte)">${icon('trash')}</button></div>`).join('')}
-    </div>
+    ${depHtml()}
   </details>
 
   <details class="block acc" open>
@@ -871,7 +904,7 @@ ${declHtml()}
   </details>
 
   <details class="block acc" open>
-    <summary><h2 class="display">Virements entre comptes</h2><span class="acc-sub">${S.virements.length} planifié${S.virements.length>1?'s':''}</span></summary>
+    <summary><h2 class="display">Virements entre comptes</h2><span class="acc-sub">${S.virements.filter(it=>pISO(it.date)>TODAY0).length} planifié${S.virements.filter(it=>pISO(it.date)>TODAY0).length>1?'s':''}</span></summary>
     <p class="hint">${vir
       ? `Virement conseillé : <b>${fmtE(vir.montant)} le ${fmtD(vir.date)}</b> pour que le compte perso ne passe pas sous ${fmtE(S.seuilPerso)}.`
       : `Aucun virement nécessaire sur 30 jours : le compte perso reste au-dessus de ton seuil avec les virements déjà planifiés.`} À sa date, un virement planifié est appliqué automatiquement aux deux soldes.</p>
@@ -880,13 +913,13 @@ ${declHtml()}
       <span style="color:var(--second)">€ — l'app calcule le virement qui garantit ce plancher.</span>
     </div></div>
     <div class="rows form-rows" style="margin-top:10px">
-      ${S.virements.map(it=>`<div class="frow">
+      ${S.virements.filter(it=>pISO(it.date)>TODAY0).map(it=>`<div class="frow">
         <div class="fi"><span>Date</span><input type="date" data-f="virements.${it.id}.date" value="${it.date}"></div>
         <input type="number" step="1" data-f="virements.${it.id}.montant" value="${it.montant}" aria-label="Montant">
         <div class="fi"><span>Sens</span><select data-f="virements.${it.id}.sens" class="wide" aria-label="Sens">
           <option value="pro2perso" ${it.sens==='pro2perso'?'selected':''}>Pro → Perso</option>
           <option value="perso2pro" ${it.sens==='perso2pro'?'selected':''}>Perso → Pro</option></select></div>
-        ${pISO(it.date)<=TODAY0?'<span class="badge gr">effectué</span>':(it.auto?'<span class="badge lv">conseillé</span>':'')}
+        ${it.auto?'<span class="badge lv">conseillé</span>':''}
         <button class="del" data-del="virements.${it.id}" aria-label="Supprimer">${icon('trash')}</button></div>`).join('')}
       <button class="add" data-add="virements">+ Planifier un virement</button>
     </div>
@@ -908,8 +941,13 @@ ${declHtml()}
 
   <section class="block">
     <h2 class="display">Réserve de sécurité</h2>
-    <p class="hint">Non dépensable : elle absorbe un retard de paiement ou une dépense imprévue. Recommandation : 3 mois de charges fixes, soit ${fmtE(objectifReserve())}.</p>
-    <div class="rows"><div class="frow"><div class="fi"><span>Réserve actuelle</span><input type="number" step="1" data-f="reserve" value="${S.reserve}" aria-label="Réserve"></div><span style="color:var(--second)">€</span></div>
+    <p class="hint">Non dépensable : elle absorbe un retard de paiement ou une dépense imprévue. Saisis chaque source (LEP, livret, assurance vie…) — le total de la réserve se recalcule tout seul. Ces montants vivent <b>hors de tes comptes courants</b> : ils ne sont jamais ajoutés au disponible du jour, et l’app n’exige pas qu’ils soient couverts par ton solde bancaire. LEP, assurance vie et PER peuvent être bloqués ou pénalisés en cas de retrait anticipé : c’est un matelas de sécurité, pas de l’argent à dépenser. Recommandation : 3 mois de charges fixes, soit ${fmtE(objectifReserve())}.</p>
+    <div class="rows form-rows">${S.epargne.map(x=>`<div class="frow">
+      <div class="fi"><span>Source d’épargne</span><input type="text" data-f="epargne.${x.id}.label" value="${esc(x.label)}" aria-label="Nom de la source"></div>
+      <div class="kv"><div class="fi"><span>Montant</span><input type="number" step="0.01" data-f="epargne.${x.id}.montant" value="${x.montant}" aria-label="Montant de la source"></div><span style="color:var(--second)">€</span></div>
+      <button class="del" data-del="epargne.${x.id}" aria-label="Supprimer cette source">${icon('trash')}</button></div>`).join('')}
+    <button class="add" data-add="epargne">+ Ajouter une source</button>
+    <div class="frow"><span class="lbl"><b>Total de la réserve</b><span class="sub">somme de tes sources, recalculée automatiquement</span></span><span class="val" style="font-size:16px">${fmtE(S.reserve)}</span></div>
     <div class="frow"><label class="chk"><input type="checkbox" data-f="compterDecouvert" ${S.compterDecouvert?'checked':''}> Compter le découvert autorisé du perso (${fmtE(S.decouvert.perso)}) dans le disponible réaliste</label></div></div>
   </section>
 
@@ -943,6 +981,11 @@ ${declHtml()}
         <span class="badge ${j.compte==='pro'?'az':'lv'}">${j.compte==='pro'?'Pro':'Perso'}</span>
         <button class="del" data-jdel="${esc(j.key)}" aria-label="Annuler cette confirmation (désarchive l'opération)">${icon('trash')}</button></div>`).join('')}
     </div>
+    ${(vEff=>vEff.length?`<div class="rows form-rows" style="margin-top:8px"><div class="frow"><span class="badge az">Virements effectués</span></div>${vEff.map(it=>`<div class="frow">
+        <span class="badge gr">${fmtD(pISO(it.date))}</span>
+        <input type="text" value="Virement ${it.sens==='pro2perso'?'pro → perso':'perso → pro'}" disabled style="flex:2;opacity:.75">
+        <input type="number" value="${it.montant}" disabled style="opacity:.75">
+        <button class="del" data-del="virements.${it.id}" aria-label="Supprimer ce virement des archives">${icon('trash')}</button></div>`).join('')}</div>`:'')(S.virements.filter(it=>pISO(it.date)<=TODAY0).sort((a,b)=>b.date.localeCompare(a.date)))}
   </details>
 
   <div class="resetrow" style="gap:10px;flex-wrap:wrap"><button class="add" style="width:auto;border-radius:999px;padding:10px 20px" data-export>Télécharger ma sauvegarde (JSON)</button><button class="add" style="width:auto;border-radius:999px;padding:10px 20px" data-importbtn>Importer une sauvegarde</button><input type="file" id="importfile" accept=".json,application/json" style="display:none"></div>
@@ -965,15 +1008,15 @@ function wire(){
     r.addEventListener('input',()=>{r.parentElement.querySelector('output').textContent=r.value+' %';});
   });
   view.querySelectorAll('[data-del]').forEach(b=>b.addEventListener('click',()=>{
-    const[c,id]=b.dataset.del.split('.'); S[c]=S[c].filter(x=>x.id!==id); save(); render();
+    const[c,id]=b.dataset.del.split('.'); S[c]=S[c].filter(x=>x.id!==id); if(c==='epargne') S.reserve=S.epargne.reduce((a,x)=>a+(+x.montant||0),0); save(); render();
   }));
   view.querySelectorAll('[data-depadd]').forEach(b=>b.addEventListener('click',()=>{
-    const l=document.getElementById('depL'), m=document.getElementById('depM'), c=document.getElementById('depC'), dd=document.getElementById('depD');
+    const l=document.getElementById('depL'), m=document.getElementById('depM'), c=document.getElementById('depC'), dd=document.getElementById('depD'), cc=document.getElementById('depCat');
     const montant=parseFloat((m.value||'').replace(',','.'))||0;
     if(!l.value.trim()||montant<=0) return;
     const djour=(dd&&dd.value&&dd.value<=iso(TODAY0))?dd.value:iso(TODAY0);
     const id=uid();
-    S.dep.push({id,label:l.value.trim(),montant,date:djour,compte:c.value});
+    S.dep.push({id,label:l.value.trim(),montant,date:djour,compte:c.value,cat:(cc&&cc.value)||'Autre'});
     S.journal.push({key:'D'+id,date:djour,label:l.value.trim(),montant,compte:c.value,sens:'out',type:'Dépense',confirmeLe:iso(TODAY0)});
     save(); render();
   }));
@@ -1012,6 +1055,7 @@ function wire(){
     if(k==='ponct') S.ponct.push({id:uid(),label:'Nouvelle échéance',montant:500,date:off(30),compte:'pro'});
     if(k==='enc') S.enc.push({id:uid(),label:'Nouvelle rentrée',montant:1000,date:off(15),conf:100,rec:'non',compte:encTab});
     if(k==='virements') S.virements.push({id:uid(),montant:100,date:off(7),sens:'pro2perso',auto:false});
+    if(k==='epargne') S.epargne.push({id:uid(),label:'Nouvelle source',montant:0});
     if(k==='ventes') S.ventes.push({id:uid(),plateforme:'Vinted',montant:40,date:off(2)});
     save(); render();
   }));
@@ -1041,9 +1085,12 @@ function wire(){
   view.querySelectorAll('[data-archm]').forEach(b=>b.addEventListener('click',()=>{archMois=b.dataset.archm;render();}));
   view.querySelectorAll('[data-ctab]').forEach(b=>b.addEventListener('click',()=>{chargeTab=b.dataset.ctab;render();}));
   view.querySelectorAll('[data-entab]').forEach(b=>b.addEventListener('click',()=>{encTab=b.dataset.entab;render();}));
+  view.querySelectorAll('[data-resdet]').forEach(c=>c.addEventListener('click',()=>{const d=c.querySelector('#resDet'); if(d) d.hidden=!d.hidden;}));
   const dan=view.querySelector('#declAn'), dmo=view.querySelector('#declMoisSel');
   if(dan) dan.addEventListener('change',()=>{declAn=dan.value;declMois='';render();});
   if(dmo) dmo.addEventListener('change',()=>{declMois=dmo.value;render();});
+  const dpm=view.querySelector('#depMoisSel');
+  if(dpm) dpm.addEventListener('change',()=>{depMois=dpm.value;render();});
   const up=view.querySelector('#urssafPreset');
   if(up) up.addEventListener('change',()=>{ if(up.value){ S.urssaf.taux=parseFloat(up.value); save(); render(); } });
   const exb=view.querySelector('[data-export]');
@@ -1057,11 +1104,16 @@ function wire(){
     inf.addEventListener('change',()=>{ const f=inf.files&&inf.files[0]; if(!f) return; const r=new FileReader();
       r.onload=()=>{ try{ const o=JSON.parse(r.result);
         if(o&&o.comptes&&o.comptes.pro&&o.comptes.perso&&Array.isArray(o.fixes)&&Array.isArray(o.enc)){
-          S=o; S.dep=S.dep||[]; S.ventes=S.ventes||[]; S.journal=S.journal||[]; S.virements=S.virements||[];
+          S=o; S.dep=S.dep||[]; S.ventes=S.ventes||[]; S.journal=S.journal||[]; S.virements=S.virements||[]; if(!Array.isArray(S.epargne)) S.epargne=[{id:uid(),label:'Épargne',montant:S.reserve||0}]; S.reserve=S.epargne.reduce((a,x)=>a+(+x.montant||0),0);
           if(S.compterDecouvert===undefined) S.compterDecouvert=false;
           S.urssaf=S.urssaf||{taux:21.2,ventes:false};
           for(const v of S.ventes) if(v.conf===undefined) v.conf=100;
           for(const e of S.enc) if(e.rec==='caf') e.compte='perso';
+          const __jk=new Set(S.journal.map(j=>j.key));
+          for(const it of S.enc) if(__jk.has('E'+it.id+':'+it.date)) it.archive=true;
+          for(const it of S.ponct) if(__jk.has('P'+it.id+':'+it.date)) it.archive=true;
+          for(const v of S.ventes) if(__jk.has('V'+v.id+':'+v.date)) v.archive=true;
+          for(const d of S.dep) if(!d.cat) d.cat='Autre';
           for(const k of ['pro','perso']) if(S.comptes[k].confirme===undefined){ S.comptes[k].confirme=S.comptes[k].solde||0; S.comptes[k].dateConf=iso(TODAY0); }
           save(); setTab('meteo'); alert('Sauvegarde importée : tes données remplacent celles de l\u2019app.');
         } else alert('Ce fichier n\u2019est pas une sauvegarde Solaris valide.');
@@ -1079,6 +1131,7 @@ function valOf(inp){
 }
 function editF(path,val){
   if(path==='reserve'){S.reserve=val;return;}
+  if(path.indexOf('epargne.')===0){ const pp=path.split('.'), it2=S.epargne.find(x=>x.id===pp[1]); if(it2){ if(pp[2]==='montant') it2.montant=Math.max(0,val); else it2.label=val; S.reserve=S.epargne.reduce((a,x)=>a+(+x.montant||0),0); } return; }
   if(path==='seuilPerso'){S.seuilPerso=Math.max(0,val);return;}
   if(path==='compterDecouvert'){S.compterDecouvert=val;return;}
   if(path.indexOf('urssaf.')===0){ const kk=path.split('.')[1]; S.urssaf[kk]=(kk==='taux')?Math.max(0,val):val; return; }

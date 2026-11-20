@@ -37,7 +37,7 @@ L'app s'ouvre vierge, c'est normal : tes donnees de depart ne sont pas dans le c
 c'est ce qui la rend confidentielle. Dans "Comptes & flux" :
 - les deux soldes du jour et les decouverts autorises (500 perso, 0 pro)
 - les charges fixes, la CAF (recurrence "Prime CAF", prochaine revision le 5 du mois suivant)
-- les rentrees prevues (GFS, Central Jardin, CCI...)
+- les rentrees prevues (factures clients, abonnements...)
 Ensuite, 30 secondes par jour : mets a jour les soldes, saisis depenses et ventes.
 
 PRECAUTION : ne pas faire "Effacer les donnees de navigation" dans Chrome, cela
