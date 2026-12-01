@@ -735,7 +735,7 @@ function vRegl(){
   const vir=calcVirement();
   const cotisProj=(()=>{const f=flows(HORIZON);let t=0;for(const n in f)for(const it of f[n]) if(it.type==='Cotisations URSSAF')t+=it.montant;return t;})();
   const comptSel=(path,val)=>`<div class="fi"><span>Compte</span><select data-f="${path}" class="wide" aria-label="Compte"><option value="pro" ${val==='pro'?'selected':''}>Pro</option><option value="perso" ${val==='perso'?'selected':''}>Perso</option></select></div>`;
-  const ventesHtml=()=>`    <div class="rows" style="margin-top:14px"><div class="frow"><span class="badge az">Ventes perso (Vinted &amp; cie)</span><span style="color:var(--second);font-size:13px">même logique : la coche verte crédite ton compte perso ; le curseur Sûr pondère le disponible</span></div></div>
+  const ventesHtml=()=>`    <div class="rows" style="margin-top:14px"><div class="frow"><span class="badge az">Ventes perso (Vinted &amp; cie)</span><span style="color:var(--second);font-size:13px">une vente passée (déjà encaissée) se date au jour J ; une vente à venir se programme à sa date : elle entre alors dans la projection, pondérée par le curseur Sûr</span></div></div>
     <div class="rows form-rows">
       ${S.ventes.filter(x=>!x.archive).slice().reverse().map(it=>`<div class="frow">
         <div class="fi"><span>Plateforme</span><select data-f="ventes.${it.id}.plateforme" class="wide" aria-label="Plateforme">
@@ -750,7 +750,7 @@ function vRegl(){
           ${['Vinted','Le Bon Coin','Momox','Gibert','Recyclivres','Hamelyn','eBay','Amazon','PayPal','Autre'].map(p=>`<option>${p}</option>`).join('')}
         </select>
         <input type="number" step="0.01" id="vm" placeholder="0,00" aria-label="Montant de la vente" style="width:110px">
-        <input type="date" id="vd" value="${iso(TODAY0)}" max="${iso(TODAY0)}" aria-label="Date de la vente" style="width:150px">
+        <input type="date" id="vd" value="${iso(TODAY0)}" max="${iso(addDays(TODAY0,180))}" aria-label="Date de la vente (aujourd’hui ou plus tard)" style="width:150px">
         <div class="fi confcell"><span>Sûr</span><input type="range" min="0" max="100" step="5" id="vconf" value="100" aria-label="Confiance de la vente"><output>100 %</output></div>
         <button class="mini okc" data-vadd style="flex:none">Enregistrer</button>
       </div>
@@ -907,7 +907,7 @@ ${declHtml()}
     <summary><h2 class="display">Virements entre comptes</h2><span class="acc-sub">${S.virements.filter(it=>pISO(it.date)>TODAY0).length} planifié${S.virements.filter(it=>pISO(it.date)>TODAY0).length>1?'s':''}</span></summary>
     <p class="hint">${vir
       ? `Virement conseillé : <b>${fmtE(vir.montant)} le ${fmtD(vir.date)}</b> pour que le compte perso ne passe pas sous ${fmtE(S.seuilPerso)}.`
-      : `Aucun virement nécessaire sur 30 jours : le compte perso reste au-dessus de ton seuil avec les virements déjà planifiés.`} À sa date, un virement planifié est appliqué automatiquement aux deux soldes.</p>
+      : `Aucun virement nécessaire sur 30 jours : le compte perso reste au-dessus de ton seuil avec les virements déjà planifiés.`} Remplis le montant, le sens et la date, puis clique sur <b>✓ Valider ce virement</b> : rien n’est enregistré avant ton clic, tu as le temps de vérifier toutes les cases. À sa date, un virement validé est appliqué automatiquement aux deux soldes.</p>
     <div class="rows"><div class="frow">
       <div class="fi"><span>Garder au moins sur le perso</span><input type="number" step="10" data-f="seuilPerso" value="${S.seuilPerso}" aria-label="Seuil du compte perso"></div>
       <span style="color:var(--second)">€ — l'app calcule le virement qui garantit ce plancher.</span>
@@ -921,7 +921,11 @@ ${declHtml()}
           <option value="perso2pro" ${it.sens==='perso2pro'?'selected':''}>Perso → Pro</option></select></div>
         ${it.auto?'<span class="badge lv">conseillé</span>':''}
         <button class="del" data-del="virements.${it.id}" aria-label="Supprimer">${icon('trash')}</button></div>`).join('')}
-      <button class="add" data-add="virements">+ Planifier un virement</button>
+      <div class="rows form-rows" style="margin-top:8px"><div class="frow">
+      <div class="fi"><span>Montant</span><input type="number" step="1" id="virm" placeholder="0" aria-label="Montant du virement" style="width:110px"></div>
+      <div class="fi"><span>Sens</span><select id="virs" class="wide" aria-label="Sens du virement"><option value="pro2perso">Pro → Perso</option><option value="perso2pro">Perso → Pro</option></select></div>
+      <div class="fi"><span>Date</span><input type="date" id="vird" value="${iso(TODAY0)}" max="${iso(addDays(TODAY0,180))}" aria-label="Date du virement" style="width:150px"></div>
+      <button class="mini okc" data-viradd>✓ Valider ce virement</button></div></div>
     </div>
   </details>
 
@@ -1054,16 +1058,22 @@ function wire(){
     if(k==='fixes') S.fixes.push({id:uid(),label:'Nouvelle charge fixe',montant:50,jour:5,compte:'pro'});
     if(k==='ponct') S.ponct.push({id:uid(),label:'Nouvelle échéance',montant:500,date:off(30),compte:'pro'});
     if(k==='enc') S.enc.push({id:uid(),label:'Nouvelle rentrée',montant:1000,date:off(15),conf:100,rec:'non',compte:encTab});
-    if(k==='virements') S.virements.push({id:uid(),montant:100,date:off(7),sens:'pro2perso',auto:false});
     if(k==='epargne') S.epargne.push({id:uid(),label:'Nouvelle source',montant:0});
     if(k==='ventes') S.ventes.push({id:uid(),plateforme:'Vinted',montant:40,date:off(2)});
+    save(); render();
+  }));
+  view.querySelectorAll('[data-viradd]').forEach(b=>b.addEventListener('click',()=>{
+    const m=document.getElementById('virm'), dd=document.getElementById('vird'), vs=document.getElementById('virs');
+    const montant=parseFloat((m.value||'').replace(',','.'))||0;
+    if(montant<=0) return; // pas de virement sans montant : il reste modifiable tant que toutes les cases ne sont pas remplies
+    S.virements.push({id:uid(),montant,date:(dd&&dd.value)?dd.value:iso(TODAY0),sens:(vs&&vs.value)||'pro2perso',auto:false});
     save(); render();
   }));
   view.querySelectorAll('[data-vadd]').forEach(b=>b.addEventListener('click',()=>{
     const pl=document.getElementById('vpl'), m=document.getElementById('vm'), dd=document.getElementById('vd'), vc=document.getElementById('vconf');
     const montant=parseFloat((m.value||'').replace(',','.'))||0;
     if(!(m.value||'').trim()||montant<=0) return;
-    const dj=(dd&&dd.value&&dd.value<=iso(TODAY0))?dd.value:iso(TODAY0);
+    const dj=(dd&&dd.value&&dd.value<=iso(addDays(TODAY0,180)))?dd.value:iso(TODAY0); // vente PLANIFIÉE : future autorisée (≤6 mois) — projetée à sa date
     S.ventes.push({id:uid(),plateforme:pl.value,montant,date:dj,conf:vc?+vc.value:100});
     save(); render();
   }));
